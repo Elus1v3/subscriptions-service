@@ -13,13 +13,13 @@ services:
     env_file:
       - .env
     volumes:
-      - ./000001_init.up.sql:/docker-entrypoint-initdb.d/000001_init.up.sql
+      - ../migrations/000001_init.up.sql:/docker-entrypoint-initdb.d/000001_init.up.sql
       - postgres_data:/var/lib/postgresql/data
     networks:
       - subscriptions_network
 
 
-  subscriptions_app:
+  subscriptions_service_app:
     build:
       context: ..
       dockerfile: docker/Dockerfile
@@ -30,7 +30,7 @@ services:
     depends_on:
       - postgres_db
     environment:
-      DATABASE_URL: ${DATABASE_URL}
+      POSTGRES_URL: ${POSTGRES_URL}
     networks:
       - subscriptions_network
     restart: unless-stopped
