@@ -1,0 +1,275 @@
+openapi: 3.0.3
+info:
+  title: Subscriptions Service API
+  description: API для управления подписками пользователей
+  version: 1.0.0
+servers:
+  - url: http://localhost:8081
+    description: Локальный сервер
+
+tags:
+  - name: subscriptions
+    description: Подписки
+
+paths:
+  /subscriptions:
+    get:
+      tags: [subscriptions]
+      summary: Список всех подписок
+      operationId: getAllSubscriptions
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Subscription'
+        '500':
+          $ref: '#/components/responses/Error500'
+
+    post:
+      tags: [subscriptions]
+      summary: Создать подписку
+      operationId: createSubscription
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSubscriptionRequest'
+      responses:
+        '201':
+          description: Подписка создана
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Subscription'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '500':
+          $ref: '#/components/responses/Error500'
+
+  /subscriptions/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+          example: 1
+        description: ID подписки (положительное целое)
+
+    get:
+      tags: [subscriptions]
+      summary: Получить подписку по ID
+      operationId: getSubscription
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Subscription'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '500':
+          $ref: '#/components/responses/Error500'
+
+    patch:
+      tags: [subscriptions]
+      summary: Изменить дату начала подписки
+      operationId: changeStartDate
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangeStartDateRequest'
+      responses:
+        '200':
+          description: Подписка обновлена
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Subscription'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '500':
+          $ref: '#/components/responses/Error500'
+
+    delete:
+      tags: [subscriptions]
+      summary: Удалить подписку
+      operationId: deleteSubscription
+      responses:
+        '200':
+          description: Подписка удалена
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: subscription deleted successfully
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '500':
+          $ref: '#/components/responses/Error500'
+
+  /subscriptions/total:
+    get:
+      tags: [subscriptions]
+      summary: Сумма стоимости подписок за период
+      operationId: getTotalSubscriptionsCost
+      parameters:
+        - name: startDate
+          in: query
+          required: true
+          schema:
+            type: string
+            pattern: '^(0[1-9]|1[0-2])-\d{4}$'
+            example: '01-2024'
+          description: Начало периода (MM-YYYY)
+        - name: endDate
+          in: query
+          required: true
+          schema:
+            type: string
+            pattern: '^(0[1-9]|1[0-2])-\d{4}$'
+            example: '12-2024'
+          description: Конец периода (MM-YYYY)
+        - name: userId
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+            example: '550e8400-e29b-41d4-a716-446655440000'
+          description: UUID пользователя
+        - name: serviceName
+          in: query
+          required: true
+          schema:
+            type: string
+            example: Netflix
+          description: Название сервиса
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  total_price:
+                    type: integer
+                    example: 1500
+        '400':
+          $ref: '#/components/responses/Error400'
+        '500':
+          $ref: '#/components/responses/Error500'
+
+components:
+  schemas:
+    Subscription:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        service_name:
+          type: string
+          example: Netflix
+        price:
+          type: integer
+          minimum: 1
+          example: 599
+        user_id:
+          type: string
+          format: uuid
+          example: '550e8400-e29b-41d4-a716-446655440000'
+        start_date:
+          type: string
+          pattern: '^(0[1-9]|1[0-2])-\d{4}$'
+          example: '01-2024'
+          description: Формат MM-YYYY
+
+    CreateSubscriptionRequest:
+      type: object
+      required: [service_name, price, user_id, start_date]
+      properties:
+        service_name:
+          type: string
+          example: Netflix
+        price:
+          type: integer
+          minimum: 1
+          example: 599
+        user_id:
+          type: string
+          format: uuid
+          example: '550e8400-e29b-41d4-a716-446655440000'
+        start_date:
+          type: string
+          pattern: '^(0[1-9]|1[0-2])-\d{4}$'
+          example: '01-2024'
+          description: Формат MM-YYYY
+
+    ChangeStartDateRequest:
+      type: object
+      required: [new_start_date]
+      properties:
+        new_start_date:
+          type: string
+          pattern: '^(0[1-9]|1[0-2])-\d{4}$'
+          example: '03-2024'
+          description: Формат MM-YYYY
+
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+
+  responses:
+    Error400:
+      description: Ошибка валидации
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            invalid_json:
+              value: { error: invalid json }
+            service_name:
+              value: { error: service_name is required }
+            price:
+              value: { error: price must be greater than 0 }
+            user_id:
+              value: { error: user_id must be valid UUID }
+            start_date:
+              value: { error: start_date must be in format MM-YYYY }
+            id:
+              value: { error: id must be positive integer }
+    Error404:
+      description: Не найдено
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: subscription not found
+    Error500:
+      description: Внутренняя ошибка сервера
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
