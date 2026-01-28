@@ -19,6 +19,8 @@ WORKDIR /root/
 
 COPY --from=build /app/main .
 
+COPY .env ./
+
 EXPOSE 8081
 
 CMD ["./main"]
