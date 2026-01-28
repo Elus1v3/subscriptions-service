@@ -2,6 +2,7 @@ package sql
 
 import (
 	"context"
+	"log/slog"
 	"os"
 
 	"github.com/jackc/pgx/v5"
@@ -17,11 +18,19 @@ type Subscription struct {
 }
 
 func CreateConnection(ctx context.Context) (*pgx.Conn, error) {
-	err := godotenv.Load()
+	slog.Debug("loading .env")
+	if err := godotenv.Load(); err != nil {
+		slog.Warn("failed to load .env, using environment", "error", err)
+	} else {
+		slog.Debug("loaded .env")
+	}
+	slog.Info("connecting to postgres")
+	conn, err := pgx.Connect(ctx, os.Getenv("POSTGRES_URL"))
 	if err != nil {
+		slog.Error("postgres connect failed", "error", err)
 		return nil, err
 	}
-	return pgx.Connect(ctx, os.Getenv("POSTGRES_URL"))
+	return conn, nil
 }
 
 func CreateSubscription(ctx context.Context, conn *pgx.Conn, subscription Subscription) (int, error) {
@@ -40,9 +49,10 @@ func CreateSubscription(ctx context.Context, conn *pgx.Conn, subscription Subscr
 	).Scan(&id)
 
 	if err != nil {
+		slog.Error("create subscription failed", "error", err, "service_name", subscription.ServiceName, "user_id", subscription.UserId)
 		return 0, err
 	}
-
+	slog.Info("subscription created", "id", id, "service_name", subscription.ServiceName, "user_id", subscription.UserId)
 	return id, nil
 }
 
@@ -54,9 +64,10 @@ func GetSubscription(ctx context.Context, conn *pgx.Conn, Id int) (Subscription,
 	var subscription Subscription
 	err := conn.QueryRow(ctx, sqlQuery, Id).Scan(&subscription.Id, &subscription.ServiceName, &subscription.Price, &subscription.UserId, &subscription.StartDate)
 	if err != nil {
+		slog.Debug("get subscription failed", "id", Id, "error", err)
 		return Subscription{}, err
 	}
-
+	slog.Debug("subscription fetched", "id", Id)
 	return subscription, nil
 }
 
@@ -67,6 +78,7 @@ func GetAllSubscriptions(ctx context.Context, conn *pgx.Conn) ([]Subscription, e
 
 	rows, err := conn.Query(ctx, sqlQuery)
 	if err != nil {
+		slog.Error("get all subscriptions failed", "error", err)
 		return []Subscription{}, err
 	}
 	defer rows.Close()
@@ -74,15 +86,13 @@ func GetAllSubscriptions(ctx context.Context, conn *pgx.Conn) ([]Subscription, e
 	var subscriptions []Subscription
 	for rows.Next() {
 		var subscription Subscription
-
-		err := rows.Scan(&subscription.Id, &subscription.ServiceName, &subscription.Price, &subscription.UserId, &subscription.StartDate)
-		if err != nil {
+		if err := rows.Scan(&subscription.Id, &subscription.ServiceName, &subscription.Price, &subscription.UserId, &subscription.StartDate); err != nil {
+			slog.Error("scan subscription row failed", "error", err)
 			return []Subscription{}, err
 		}
-
 		subscriptions = append(subscriptions, subscription)
 	}
-
+	slog.Info("fetched all subscriptions", "count", len(subscriptions))
 	return subscriptions, nil
 }
 
@@ -99,9 +109,10 @@ func GetTotalSubscriptionsCost(ctx context.Context, conn *pgx.Conn, startDate st
 	var total int
 	err := conn.QueryRow(ctx, sqlQuery, startDate, endDate, userId, serviceName).Scan(&total)
 	if err != nil {
-		return 0, nil
+		slog.Error("get total subscriptions cost failed", "error", err, "start_date", startDate, "end_date", endDate, "user_id", userId, "service_name", serviceName)
+		return 0, err
 	}
-
+	slog.Info("total cost computed", "total", total, "user_id", userId, "service_name", serviceName, "start_date", startDate, "end_date", endDate)
 	return total, nil
 }
 
@@ -114,9 +125,10 @@ func ChangeStartDate(ctx context.Context, conn *pgx.Conn, Id int, newStartDate s
 
 	_, err := conn.Exec(ctx, sqlQuery, newStartDate, Id)
 	if err != nil {
+		slog.Error("change start date failed", "error", err, "id", Id, "new_start_date", newStartDate)
 		return err
 	}
-
+	slog.Info("start date changed", "id", Id, "new_start_date", newStartDate)
 	return nil
 }
 
@@ -128,8 +140,10 @@ func DeleteSubscription(ctx context.Context, conn *pgx.Conn, Id int) (int64, err
 
 	result, err := conn.Exec(ctx, sqlQuery, Id)
 	if err != nil {
+		slog.Error("delete subscription failed", "error", err, "id", Id)
 		return 0, err
 	}
-
-	return result.RowsAffected(), nil
+	n := result.RowsAffected()
+	slog.Info("subscription deleted", "id", Id, "rows_affected", n)
+	return n, nil
 }
