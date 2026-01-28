@@ -24,18 +24,26 @@ func CreateConnection(ctx context.Context) (*pgx.Conn, error) {
 	return pgx.Connect(ctx, os.Getenv("POSTGRES_URL"))
 }
 
-func CreateSubscription(ctx context.Context, conn *pgx.Conn, subscription Subscription) error {
+func CreateSubscription(ctx context.Context, conn *pgx.Conn, subscription Subscription) (int, error) {
 	sqlQuery := `
-	INSERT INTO subscriptions (service_name, price, user_id, start_date)
-		values ($1, $2, $3, $4);
+		INSERT INTO subscriptions (service_name, price, user_id, start_date)
+		VALUES ($1, $2, $3, $4)
+		RETURNING id;
 	`
 
-	_, err := conn.Exec(ctx, sqlQuery, subscription.ServiceName, subscription.Price, subscription.UserId, subscription.StartDate)
+	var id int
+	err := conn.QueryRow(ctx, sqlQuery,
+		subscription.ServiceName,
+		subscription.Price,
+		subscription.UserId,
+		subscription.StartDate,
+	).Scan(&id)
+
 	if err != nil {
-		return err
+		return 0, err
 	}
 
-	return nil
+	return id, nil
 }
 
 func GetSubscription(ctx context.Context, conn *pgx.Conn, Id int) (Subscription, error) {
@@ -80,7 +88,7 @@ func GetAllSubscriptions(ctx context.Context, conn *pgx.Conn) ([]Subscription, e
 
 func GetTotalSubscriptionsCost(ctx context.Context, conn *pgx.Conn, startDate string, endDate string, userId string, serviceName string) (int, error) {
 	sqlQuery := `
-	SELECT SUM(price) AS total_price
+	SELECT COALESCE(SUM(price), 0) AS total_price
 		FROM subscriptions
 		WHERE to_date(start_date, 'MM-YYYY') >= to_date($1, 'MM-YYYY')
   		AND to_date(start_date, 'MM-YYYY') <= to_date($2, 'MM-YYYY')
@@ -112,16 +120,16 @@ func ChangeStartDate(ctx context.Context, conn *pgx.Conn, Id int, newStartDate s
 	return nil
 }
 
-func DeleteSubscription(ctx context.Context, conn *pgx.Conn, Id int) error {
+func DeleteSubscription(ctx context.Context, conn *pgx.Conn, Id int) (int64, error) {
 	sqlQuery := `
-	DELETE FROM subscriptions
-	WHERE id = $1;
+		DELETE FROM subscriptions
+		WHERE id = $1;
 	`
 
-	_, err := conn.Exec(ctx, sqlQuery, Id)
+	result, err := conn.Exec(ctx, sqlQuery, Id)
 	if err != nil {
-		return err
+		return 0, err
 	}
 
-	return nil
+	return result.RowsAffected(), nil
 }
