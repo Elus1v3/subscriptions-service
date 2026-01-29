@@ -4,10 +4,15 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
-	"subscriptions_service/pkg/server"
-	"subscriptions_service/pkg/sql"
+	"syscall"
+	"time"
+
+	"subscriptions_service/internal/server"
+	"subscriptions_service/internal/sql"
 )
 
 func main() {
@@ -23,14 +28,15 @@ func main() {
 	}
 	defer logFile.Close()
 
-	// stdout + file
 	w := io.MultiWriter(os.Stdout, logFile)
 	logger := slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	slog.SetDefault(logger)
 
 	slog.Info("starting subscriptions service")
 
-	ctx := context.Background()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	conn, err := sql.CreateConnection(ctx)
 	if err != nil {
 		slog.Error("failed to connect to database", "error", err)
@@ -39,9 +45,28 @@ func main() {
 	defer conn.Close(ctx)
 	slog.Info("connected to database")
 
-	if err := server.StartServer(ctx, conn); err != nil {
-		slog.Error("server stopped with error", "error", err)
+	srv := &http.Server{
+		Addr:    ":8081",
+		Handler: server.NewRouter(ctx, conn),
+	}
+
+	go func() {
+		slog.Info("server listening", "addr", srv.Addr)
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			slog.Error("server listen error", "error", err)
+			stop()
+		}
+	}()
+
+	<-ctx.Done()
+	slog.Info("shutdown signal received")
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		slog.Error("server shutdown error", "error", err)
 		os.Exit(1)
 	}
-	slog.Info("server stopped")
+	slog.Info("server stopped gracefully")
 }

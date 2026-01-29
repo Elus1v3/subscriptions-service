@@ -1,1 +1,1 @@
-drop table descriptions;
+drop table subscriptions;

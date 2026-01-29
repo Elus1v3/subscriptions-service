@@ -7,7 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
-	"subscriptions_service/pkg/sql"
+	"subscriptions_service/internal/service"
+	"subscriptions_service/internal/sql"
 	"time"
 
 	"github.com/google/uuid"
@@ -22,7 +23,7 @@ func writeJSONError(w http.ResponseWriter, status int, msg string) {
 	})
 }
 
-func HandleCreateSubscription(ctx context.Context, conn *pgx.Conn) http.HandlerFunc {
+func HandleCreateSubscription(ctx context.Context, svc *service.SubscriptionService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 
@@ -55,20 +56,19 @@ func HandleCreateSubscription(ctx context.Context, conn *pgx.Conn) http.HandlerF
 			return
 		}
 
-		id, err := sql.CreateSubscription(ctx, conn, subscription)
+		created, err := svc.Create(ctx, subscription)
 		if err != nil {
 			slog.Error("create subscription: db error", "error", err, "service_name", subscription.ServiceName)
 			writeJSONError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		subscription.Id = id
 
 		w.WriteHeader(http.StatusCreated)
-		json.NewEncoder(w).Encode(subscription)
+		json.NewEncoder(w).Encode(created)
 	}
 }
 
-func HandleGetSubscription(ctx context.Context, conn *pgx.Conn) http.HandlerFunc {
+func HandleGetSubscription(ctx context.Context, svc *service.SubscriptionService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 
@@ -80,7 +80,7 @@ func HandleGetSubscription(ctx context.Context, conn *pgx.Conn) http.HandlerFunc
 			return
 		}
 
-		subscription, err := sql.GetSubscription(ctx, conn, id)
+		subscription, err := svc.Get(ctx, id)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				slog.Info("get subscription: not found", "id", id)
@@ -97,11 +97,37 @@ func HandleGetSubscription(ctx context.Context, conn *pgx.Conn) http.HandlerFunc
 	}
 }
 
-func HandleGetAllSubscriptions(ctx context.Context, conn *pgx.Conn) http.HandlerFunc {
+func HandleGetAllSubscriptions(ctx context.Context, svc *service.SubscriptionService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 
-		subscriptions, err := sql.GetAllSubscriptions(ctx, conn)
+		q := r.URL.Query()
+		page := 1
+		pageSize := 20
+
+		if v := q.Get("page"); v != "" {
+			if p, err := strconv.Atoi(v); err != nil || p <= 0 {
+				writeJSONError(w, http.StatusBadRequest, "page must be positive integer")
+				return
+			} else {
+				page = p
+			}
+		}
+		if v := q.Get("pageSize"); v != "" {
+			if ps, err := strconv.Atoi(v); err != nil || ps <= 0 {
+				writeJSONError(w, http.StatusBadRequest, "pageSize must be positive integer")
+				return
+			} else if ps > 100 {
+				writeJSONError(w, http.StatusBadRequest, "pageSize must be <= 100")
+				return
+			} else {
+				pageSize = ps
+			}
+		}
+
+		offset := (page - 1) * pageSize
+
+		subscriptions, err := svc.List(ctx, pageSize, offset)
 		if err != nil {
 			slog.Error("get all subscriptions: db error", "error", err)
 			writeJSONError(w, http.StatusInternalServerError, err.Error())
@@ -113,7 +139,7 @@ func HandleGetAllSubscriptions(ctx context.Context, conn *pgx.Conn) http.Handler
 	}
 }
 
-func HandleGetTotalSubscriptionsCost(ctx context.Context, conn *pgx.Conn) http.HandlerFunc {
+func HandleGetTotalSubscriptionsCost(ctx context.Context, svc *service.SubscriptionService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 
@@ -123,9 +149,9 @@ func HandleGetTotalSubscriptionsCost(ctx context.Context, conn *pgx.Conn) http.H
 		userId := q.Get("userId")
 		serviceName := q.Get("serviceName")
 
-		if startDate == "" || endDate == "" || userId == "" || serviceName == "" {
-			slog.Warn("get total cost: missing params", "required", "startDate, endDate, userId, serviceName")
-			writeJSONError(w, http.StatusBadRequest, "all parameters are required: startDate, endDate, userId, serviceName")
+		if startDate == "" || endDate == "" {
+			slog.Warn("get total cost: missing dates", "required", "startDate, endDate")
+			writeJSONError(w, http.StatusBadRequest, "parameters startDate and endDate are required")
 			return
 		}
 		if _, err := time.Parse("01-2006", startDate); err != nil {
@@ -138,13 +164,15 @@ func HandleGetTotalSubscriptionsCost(ctx context.Context, conn *pgx.Conn) http.H
 			writeJSONError(w, http.StatusBadRequest, "endDate must be in format MM-YYYY")
 			return
 		}
-		if _, err := uuid.Parse(userId); err != nil {
-			slog.Warn("get total cost: invalid userId", "userId", userId, "error", err)
-			writeJSONError(w, http.StatusBadRequest, "userId must be valid UUID")
-			return
+		if userId != "" {
+			if _, err := uuid.Parse(userId); err != nil {
+				slog.Warn("get total cost: invalid userId", "userId", userId, "error", err)
+				writeJSONError(w, http.StatusBadRequest, "userId must be valid UUID")
+				return
+			}
 		}
 
-		total, err := sql.GetTotalSubscriptionsCost(ctx, conn, startDate, endDate, userId, serviceName)
+		total, err := svc.TotalCost(ctx, startDate, endDate, userId, serviceName)
 		if err != nil {
 			slog.Error("get total cost: db error", "error", err, "user_id", userId, "service_name", serviceName)
 			writeJSONError(w, http.StatusInternalServerError, err.Error())
@@ -156,7 +184,7 @@ func HandleGetTotalSubscriptionsCost(ctx context.Context, conn *pgx.Conn) http.H
 	}
 }
 
-func HandleChangeStartDate(ctx context.Context, conn *pgx.Conn) http.HandlerFunc {
+func HandleChangeStartDate(ctx context.Context, svc *service.SubscriptionService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 
@@ -169,37 +197,63 @@ func HandleChangeStartDate(ctx context.Context, conn *pgx.Conn) http.HandlerFunc
 		}
 
 		var body struct {
-			NewStartDate string `json:"new_start_date"`
+			ServiceName *string `json:"service_name"`
+			Price       *int    `json:"price"`
+			StartDate   *string `json:"start_date"`
+			EndDate     *string `json:"end_date"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			slog.Warn("change start date: invalid json", "error", err)
+			slog.Warn("update subscription: invalid json", "error", err)
 			writeJSONError(w, http.StatusBadRequest, "invalid JSON")
 			return
 		}
-		if _, err := time.Parse("01-2006", body.NewStartDate); err != nil {
-			slog.Warn("change start date: invalid new_start_date", "new_start_date", body.NewStartDate, "error", err)
-			writeJSONError(w, http.StatusBadRequest, "new_start_date must be in format MM-YYYY")
+
+		if body.ServiceName == nil && body.Price == nil && body.StartDate == nil && body.EndDate == nil {
+			writeJSONError(w, http.StatusBadRequest, "at least one field must be provided")
 			return
 		}
 
-		if err := sql.ChangeStartDate(ctx, conn, id, body.NewStartDate); err != nil {
-			slog.Error("change start date: db error", "error", err, "id", id)
+		if body.Price != nil && *body.Price <= 0 {
+			writeJSONError(w, http.StatusBadRequest, "price must be greater than 0")
+			return
+		}
+		if body.StartDate != nil {
+			if _, err := time.Parse("01-2006", *body.StartDate); err != nil {
+				slog.Warn("update subscription: invalid start_date", "start_date", *body.StartDate, "error", err)
+				writeJSONError(w, http.StatusBadRequest, "start_date must be in format MM-YYYY")
+				return
+			}
+		}
+		if body.EndDate != nil && *body.EndDate != "" {
+			if _, err := time.Parse("01-2006", *body.EndDate); err != nil {
+				slog.Warn("update subscription: invalid end_date", "end_date", *body.EndDate, "error", err)
+				writeJSONError(w, http.StatusBadRequest, "end_date must be in format MM-YYYY")
+				return
+			}
+		}
+
+		updated, rows, err := svc.Update(ctx, id, sql.UpdateSubscriptionInput{
+			ServiceName: body.ServiceName,
+			Price:       body.Price,
+			StartDate:   body.StartDate,
+			EndDate:     body.EndDate,
+		})
+		if err != nil {
+			slog.Error("update subscription: db error", "error", err, "id", id)
 			writeJSONError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		subscription, err := sql.GetSubscription(ctx, conn, id)
-		if err != nil {
-			slog.Error("change start date: get after update failed", "error", err, "id", id)
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
+		if rows == 0 {
+			writeJSONError(w, http.StatusNotFound, "subscription not found")
 			return
 		}
 
 		w.WriteHeader(http.StatusOK)
-		json.NewEncoder(w).Encode(subscription)
+		json.NewEncoder(w).Encode(updated)
 	}
 }
 
-func HandleDeleteSubscription(ctx context.Context, conn *pgx.Conn) http.HandlerFunc {
+func HandleDeleteSubscription(ctx context.Context, svc *service.SubscriptionService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 
@@ -211,7 +265,7 @@ func HandleDeleteSubscription(ctx context.Context, conn *pgx.Conn) http.HandlerF
 			return
 		}
 
-		rowsAffected, err := sql.DeleteSubscription(ctx, conn, id)
+		rowsAffected, err := svc.Delete(ctx, id)
 		if err != nil {
 			slog.Error("delete subscription: db error", "error", err, "id", id)
 			writeJSONError(w, http.StatusInternalServerError, err.Error())

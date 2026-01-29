@@ -17,6 +17,22 @@ paths:
       tags: [subscriptions]
       summary: Список всех подписок
       operationId: getAllSubscriptions
+      parameters:
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: pageSize
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
       responses:
         '200':
           description: Успешно
@@ -82,14 +98,14 @@ paths:
 
     patch:
       tags: [subscriptions]
-      summary: Изменить дату начала подписки
-      operationId: changeStartDate
+      summary: Частичное обновление подписки
+      operationId: updateSubscription
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ChangeStartDateRequest'
+              $ref: '#/components/schemas/UpdateSubscriptionRequest'
       responses:
         '200':
           description: Подписка обновлена
@@ -148,7 +164,7 @@ paths:
           description: Конец периода (MM-YYYY)
         - name: userId
           in: query
-          required: true
+          required: false
           schema:
             type: string
             format: uuid
@@ -156,7 +172,7 @@ paths:
           description: UUID пользователя
         - name: serviceName
           in: query
-          required: true
+          required: false
           schema:
             type: string
             example: Netflix
@@ -201,6 +217,12 @@ components:
           pattern: '^(0[1-9]|1[0-2])-\d{4}$'
           example: '01-2024'
           description: Формат MM-YYYY
+        end_date:
+          type: string
+          nullable: true
+          pattern: '^(0[1-9]|1[0-2])-\d{4}$'
+          example: '12-2024'
+          description: Формат MM-YYYY, может быть null (бессрочная подписка)
 
     CreateSubscriptionRequest:
       type: object
@@ -222,16 +244,35 @@ components:
           pattern: '^(0[1-9]|1[0-2])-\d{4}$'
           example: '01-2024'
           description: Формат MM-YYYY
+        end_date:
+          type: string
+          nullable: true
+          pattern: '^(0[1-9]|1[0-2])-\d{4}$'
+          example: '12-2024'
+          description: Формат MM-YYYY, может быть null (бессрочная подписка)
 
-    ChangeStartDateRequest:
+    UpdateSubscriptionRequest:
       type: object
-      required: [new_start_date]
+      description: Любое из полей может быть передано для частичного обновления
       properties:
-        new_start_date:
+        service_name:
+          type: string
+          example: Netflix Premium
+        price:
+          type: integer
+          minimum: 1
+          example: 799
+        start_date:
           type: string
           pattern: '^(0[1-9]|1[0-2])-\d{4}$'
-          example: '03-2024'
+          example: '02-2024'
           description: Формат MM-YYYY
+        end_date:
+          type: string
+          nullable: true
+          pattern: '^(0[1-9]|1[0-2])-\d{4}$'
+          example: '12-2024'
+          description: Формат MM-YYYY, пустая строка или null — убрать дату окончания
 
     Error:
       type: object
